@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>서울 라이브 3D</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #10131a;
+    --surface: #171b24;          /* 카드(그래프) 바탕 */
+    --text-primary: #e8e6df;
+    --text-secondary: #9c9c9c;
+    --grid: #262b36;
+    --axis: #474b55;
+    --border: rgba(255, 255, 255, 0.08);
+    --series-on: #338ced;        /* 승차 */
+    --series-off: #e76624;       /* 하차 */
+    --line-1: #0052a4;           /* 1호선 노선색 */
+  }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--page); color: var(--text-primary); margin: 40px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 48px 0 4px; }
+  .sub { color: var(--text-secondary); margin: 0; line-height: 1.6; }
+
+  .legend { display: flex; gap: 20px; list-style: none; padding: 0; margin: 20px 0 12px; font-size: 14px; color: var(--text-secondary); }
+  .legend li { display: flex; align-items: center; gap: 8px; }
+  .key { display: inline-block; flex: none; width: 16px; height: 2px; border-radius: 1px; }
+  .key.swatch { width: 10px; height: 10px; border-radius: 2px; }
+
+  .stage { margin: 0; }
+  .scene { position: relative; height: 480px; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  .scene canvas { display: block; }
+  .scene .error { padding: 16px; }
+  .scene:has(.error) { height: auto; }
+  .scene-labels { position: absolute; top: 0; left: 0; pointer-events: none; }
+  .scene-label { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000, 0 0 6px #000; }
+  .scene-station { padding-top: 6px; font-size: 13px; color: var(--text-primary); }
+  .scene-value { padding-bottom: 2px; font-weight: 600; }
+
+  .controls { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
+  .controls input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: var(--text-secondary); }
+  .controls output { min-width: 5.5em; font-size: 20px; font-variant-numeric: tabular-nums; text-align: right; }
+  .play { font: inherit; font-size: 13px; color: var(--text-primary); background: none; border: 1px solid var(--border); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  .play:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.2); }
+  .play:disabled, .controls input:disabled { opacity: 0.4; cursor: default; }
+
+  .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 16px; align-items: start; margin-top: 16px; }
+  .card { position: relative; min-width: 0; margin: 0; padding: 16px 16px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .card h3 { margin: 0; font-size: 16px; }
+  .card h3 span { margin-left: 6px; font-size: 13px; font-weight: normal; color: var(--text-secondary); }
+  .view-toggle { font: inherit; font-size: 12px; color: var(--text-secondary); background: none; border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+  .view-toggle:hover { color: var(--text-primary); border-color: rgba(255, 255, 255, 0.2); }
+
+  .daily { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+  .daily dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0 8px; }
+  .daily dt { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+  .daily dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+  .daily .value { font-size: 18px; font-weight: 600; }
+  .daily .delta { font-size: 12px; color: var(--text-secondary); }
+
+  .plot { display: block; width: 100%; touch-action: pan-y; }
+  .plot:focus { outline: none; }
+  .plot:focus-visible { outline: 2px solid var(--text-secondary); outline-offset: 2px; border-radius: 4px; }
+  .plot text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .plot .peak-label { fill: var(--text-primary); }
+
+  .tip { position: absolute; z-index: 1; pointer-events: none; min-width: 112px; padding: 8px 10px; font-size: 12px; background: #0b0d12; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); }
+  .tip-title { color: var(--text-secondary); margin-bottom: 4px; }
+  .tip-row { display: flex; align-items: center; gap: 8px; line-height: 1.6; }
+  .tip-row strong { font-variant-numeric: tabular-nums; }
+  .tip-row span:last-child { color: var(--text-secondary); }
+
+  table { border-collapse: collapse; margin-top: 16px; }
+  td, th { border: 1px solid #333; padding: 6px 12px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .hourly { width: 100%; margin: 8px 0; font-size: 13px; }
+  .hourly td, .hourly th { padding: 3px 8px; }
+
+  .error { grid-column: 1 / -1; margin: 0; }
+  footer { margin-top: 40px; font-size: 12px; color: var(--text-secondary); }
+
+  /* 휴대폰처럼 좁은 화면 (폭 375px 기준으로 확인) */
+  @media (max-width: 600px) {
+    body { margin: 24px 16px; }
+    .scene { height: 340px; }   /* 더 높으면 카메라가 충분히 못 물러나 양 끝 역이 잘립니다 */
+    .controls { gap: 12px; }
+    .controls output { min-width: 3.5em; }
+  }
+</style>
+</head>
+<body>
+<h1>서울 라이브 3D</h1>
+<p class="sub">2026년 7월 한 달 동안 1호선 다섯 역에서 시간대마다 타고 내린 사람 수(한 달 합계)를 실제 역 위치에 기둥으로 세웠습니다.<br>
+슬라이더로 시간대를 바꿔 보세요. 장면은 끌어서 돌리고, 휠로 당겨 볼 수 있습니다.</p>
+
+<ul class="legend" aria-label="범례">
+  <li><span class="key swatch" style="background: var(--series-on)"></span>승차</li>
+  <li><span class="key swatch" style="background: var(--series-off)"></span>하차</li>
+</ul>
+<figure class="stage">
+  <div class="scene" id="scene" role="img" aria-label="역별 승하차 3D 기둥"></div>
+  <div class="controls">
+    <button type="button" class="play" id="play" aria-label="시간대 자동 재생" disabled>▶ 재생</button>
+    <input type="range" id="hour" min="0" max="23" step="1" value="4" aria-label="시간대" disabled>
+    <output id="hour-out" for="hour">08시대</output>
+  </div>
+</figure>
+
+<h2 id="daily-title">최근 하루 요약</h2>
+<p class="sub" id="daily-sub">가장 최근에 공개된 하루치 인원을 불러오고 있습니다.</p>
+<div class="charts daily" id="daily"></div>
+
+<h2>시간대별 그래프</h2>
+<p class="sub">하루는 04시에 시작해 다음 날 03시에 끝나고, 다섯 그래프 모두 같은 세로축을 씁니다.</p>
+<div class="charts" id="charts"></div>
+
+<h2>역별 합계</h2>
+<p class="sub">7월 한 달 동안 탄 사람과 내린 사람</p>
+<table id="t"><tr><th>호선</th><th>역</th><th>승차</th><th>하차</th></tr></table>
+
+<footer>출처: 서울특별시 열린데이터광장 「서울시 지하철 호선별 역별 시간대별 승하차 인원 정보」 · 공공누리 제1유형, 「서울시 지하철호선별 역별 승하차 인원 정보」 · 이용허락범위 제한 없음</footer>
+
+<script type="module">
+// 운행일 순서: 04시부터 다음 날 03시까지
+const HOURS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0, 1, 2, 3];
+const SERIES = [
+  { field: "GET_ON", daily: "GTON_TNOPE", name: "승차", color: "var(--series-on)" },
+  { field: "GET_OFF", daily: "GTOFF_TNOPE", name: "하차", color: "var(--series-off)" },
+];
+// 호선별 노선색 (서울 지하철 공식색)
+const LINE_COLORS = { "1호선": "var(--line-1)" };
+const SVG_NS = "http://www.w3.org/2000/svg";
+const num = new Intl.NumberFormat("ko-KR");
+const signed = new Intl.NumberFormat("ko-KR", { signDisplay: "exceptZero" });
+const signedPct = new Intl.NumberFormat("ko-KR", { style: "percent", maximumFractionDigits: 1, signDisplay: "exceptZero" });
+const hourLabel = (h) => String(h).padStart(2, "0") + "시";
+// 3D 기둥·세로축·최고점처럼 좁은 자리에서만, 1만 이상을 '27.4만'처럼 줄여 씁니다
+const man = (v) => (v < 10000 ? num.format(v) : num.format(Math.round(v / 1000) / 10) + "만");
+
+function svgEl(tag, attrs, parent) {
+  const e = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  parent.appendChild(e);
+  return e;
+}
+
+function htmlEl(tag, props = {}, parent) {
+  const e = Object.assign(document.createElement(tag), props);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+// 세로축 최댓값과 눈금 간격(10만, 20만 … 처럼 떨어지는 값)
+function niceScale(max) {
+  if (max <= 0) return { step: 1, max: 1 };
+  const raw = max / 3;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw);
+  return { step, max: Math.ceil(max / step) * step };
+}
+
+function makeCard(st, scale) {
+  const card = htmlEl("figure", { className: "card" });
+  const head = htmlEl("div", { className: "card-head" }, card);
+  const title = htmlEl("h3", { textContent: st.name }, head);
+  htmlEl("span", { textContent: st.line }, title);
+  const toggle = htmlEl("button", { type: "button", className: "view-toggle", textContent: "표로 보기" }, head);
+  toggle.setAttribute("aria-label", `${st.name} 표로 보기`);
+  toggle.setAttribute("aria-pressed", "false");
+
+  const peaks = st.series.map((s) => ({ s, i: s.values.indexOf(Math.max(...s.values)) }));
+
+  const wrap = htmlEl("div", {}, card);
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "plot");
+  svg.setAttribute("tabindex", "0");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label",
+    `${st.name} 시간대별 승하차. ` +
+    peaks.map(({ s, i }) => `${s.name}는 ${hourLabel(HOURS[i])}대에 가장 많아 ${num.format(s.values[i])}명`).join(", ") +
+    ". 좌우 화살표로 시간대를 옮겨 볼 수 있습니다.");
+  wrap.appendChild(svg);
+
+  const tip = htmlEl("div", { className: "tip", hidden: true }, card);
+  tip.setAttribute("aria-live", "polite");
+
+  // 표 보기: 그래프와 같은 값을 숫자로
+  const table = htmlEl("table", { className: "hourly", hidden: true }, card);
+  const headRow = table.createTHead().insertRow();
+  for (const label of ["시간대", ...st.series.map((s) => s.name)]) htmlEl("th", { textContent: label }, headRow);
+  const body = table.createTBody();
+  HOURS.forEach((h, i) => {
+    const tr = body.insertRow();
+    tr.insertCell().textContent = hourLabel(h);
+    for (const s of st.series) Object.assign(tr.insertCell(), { className: "num", textContent: num.format(s.values[i]) });
+  });
+
+  toggle.addEventListener("click", () => {
+    const showTable = table.hidden;
+    table.hidden = !showTable;
+    wrap.hidden = showTable;
+    toggle.textContent = showTable ? "그래프로 보기" : "표로 보기";
+    toggle.setAttribute("aria-label", `${st.name} ${toggle.textContent}`);
+    toggle.setAttribute("aria-pressed", String(showTable));
+  });
+
+  let current = null; // 지금 보고 있는 시간대 번호
+  let api = { show() {}, hide() {}, indexAt: () => 0 };
+
+  function draw() {
+    const W = wrap.clientWidth;
+    if (!W) return;
+    const H = 220, m = { top: 26, right: 14, bottom: 26, left: 40 };
+    const iw = W - m.left - m.right, ih = H - m.top - m.bottom;
+    const last = HOURS.length - 1;
+    const x = (i) => m.left + (i / last) * iw;
+    const y = (v) => m.top + ih * (1 - v / scale.max);
+
+    svg.replaceChildren();
+    svg.setAttribute("width", W);
+    svg.setAttribute("height", H);
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
+    // 가로 눈금선과 세로축 숫자
+    for (let v = 0; v <= scale.max; v += scale.step) {
+      svgEl("line", { x1: m.left, x2: W - m.right, y1: y(v), y2: y(v), "shape-rendering": "crispEdges",
+        style: `stroke:${v === 0 ? "var(--axis)" : "var(--grid)"};stroke-width:1` }, svg);
+      svgEl("text", { x: m.left - 8, y: y(v), "text-anchor": "end", "dominant-baseline": "middle" }, svg).textContent = v === 0 ? "0" : man(v);
+    }
+    // 가로축 시각 (4시간 간격)
+    HOURS.forEach((h, i) => {
+      if (h % 4 === 0) svgEl("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, svg).textContent = hourLabel(h);
+    });
+
+    const cross = svgEl("line", { y1: m.top, y2: H - m.bottom, visibility: "hidden", style: "stroke:var(--axis);stroke-width:1" }, svg);
+
+    for (const s of st.series) {
+      svgEl("path", {
+        d: s.values.map((v, i) => `${i ? "L" : "M"}${x(i)},${y(v)}`).join(""),
+        style: `fill:none;stroke:${s.color};stroke-width:2;stroke-linejoin:round;stroke-linecap:round`,
+      }, svg);
+    }
+
+    // 가장 많은 시간대에만 점과 숫자
+    const dotStyle = (s) => `fill:${s.color};stroke:var(--surface);stroke-width:4;paint-order:stroke`;
+    const labels = peaks.map(({ s, i }) => {
+      const v = s.values[i];
+      svgEl("circle", { cx: x(i), cy: y(v), r: 4, style: dotStyle(s) }, svg);
+      const t = svgEl("text", { class: "peak-label", x: x(i), y: y(v) - 10, "text-anchor": "middle" }, svg);
+      t.textContent = `${hourLabel(HOURS[i])} ${s.name} ${man(v)}`;
+      const w = t.getComputedTextLength();
+      const cx = Math.min(Math.max(x(i), m.left + w / 2), W - m.right - w / 2);
+      t.setAttribute("x", cx);
+      return { t, v, x0: cx - w / 2, x1: cx + w / 2, y: y(v) - 10 };
+    });
+    // 두 숫자가 겹치면 작은 쪽을 점 아래로 내립니다
+    if (labels.length === 2) {
+      const [a, b] = labels;
+      if (a.x0 < b.x1 + 6 && b.x0 < a.x1 + 6 && Math.abs(a.y - b.y) < 14) {
+        const lower = a.v < b.v ? a : b;
+        lower.t.setAttribute("y", lower.y + 28);
+      }
+    }
+
+    const hoverDots = st.series.map((s) => svgEl("circle", { r: 4, visibility: "hidden", style: dotStyle(s) }, svg));
+
+    api = {
+      indexAt: (px) => Math.max(0, Math.min(last, Math.round(((px - m.left) / iw) * last))),
+      show(i) {
+        current = i;
+        cross.setAttribute("x1", x(i));
+        cross.setAttribute("x2", x(i));
+        cross.setAttribute("visibility", "visible");
+        st.series.forEach((s, k) => {
+          hoverDots[k].setAttribute("cx", x(i));
+          hoverDots[k].setAttribute("cy", y(s.values[i]));
+          hoverDots[k].setAttribute("visibility", "visible");
+        });
+
+        tip.replaceChildren();
+        htmlEl("div", { className: "tip-title", textContent: `${hourLabel(HOURS[i])}대` }, tip);
+        for (const s of st.series) {
+          const row = htmlEl("div", { className: "tip-row" }, tip);
+          htmlEl("span", { className: "key" }, row).style.background = s.color;
+          htmlEl("strong", { textContent: num.format(s.values[i]) + "명" }, row);
+          htmlEl("span", { textContent: s.name }, row);
+        }
+        tip.hidden = false;
+
+        const cardBox = card.getBoundingClientRect(), svgBox = svg.getBoundingClientRect();
+        const px = svgBox.left - cardBox.left + x(i);
+        let left = px + 12;
+        if (left + tip.offsetWidth > card.clientWidth - 8) left = px - 12 - tip.offsetWidth;
+        tip.style.left = left + "px";
+        tip.style.top = svgBox.top - cardBox.top + m.top + "px";
+      },
+      hide() {
+        current = null;
+        cross.setAttribute("visibility", "hidden");
+        hoverDots.forEach((d) => d.setAttribute("visibility", "hidden"));
+        tip.hidden = true;
+      },
+    };
+    if (current !== null) api.show(current);
+  }
+
+  svg.addEventListener("pointermove", (e) => api.show(api.indexAt(e.clientX - svg.getBoundingClientRect().left)));
+  svg.addEventListener("pointerleave", () => { if (!svg.matches(":focus-visible")) api.hide(); });
+  svg.addEventListener("focus", () => { if (svg.matches(":focus-visible")) api.show(current ?? peaks[0].i); });
+  svg.addEventListener("blur", () => api.hide());
+  svg.addEventListener("keydown", (e) => {
+    const last = HOURS.length - 1;
+    const next = { ArrowLeft: (current ?? 1) - 1, ArrowRight: (current ?? -1) + 1, Home: 0, End: last }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    api.show(Math.max(0, Math.min(last, next)));
+  });
+
+  new ResizeObserver(draw).observe(wrap);
+  return card;
+}
+
+function render(d) {
+  const stations = d.CardSubwayTime.row.map((row) => ({
+    line: row.SBWY_ROUT_LN_NM,
+    lineColor: LINE_COLORS[row.SBWY_ROUT_LN_NM] ?? "var(--axis)",
+    name: row.STTN,
+    series: SERIES.map((s) => ({ ...s, values: HOURS.map((h) => Number(row[`HR_${h}_${s.field}_NOPE`]) || 0) })),
+  }));
+  const scale = niceScale(Math.max(...stations.flatMap((st) => st.series.flatMap((s) => s.values))));
+
+  const charts = document.getElementById("charts");
+  for (const st of stations) charts.appendChild(makeCard(st, scale));
+
+  const totals = document.getElementById("t");
+  for (const st of stations) {
+    const tr = totals.insertRow();
+    tr.insertCell().textContent = st.line;
+    tr.insertCell().textContent = st.name;
+    for (const s of st.series) {
+      Object.assign(tr.insertCell(), { className: "num", textContent: num.format(s.values.reduce((a, b) => a + b, 0)) });
+    }
+  }
+
+  initDaily(stations);
+  init3D(stations, scale);
+}
+
+// n일 전 날짜를 한국 시각 기준으로 구합니다
+function daysAgo(n) {
+  const d = new Date(Date.now() + 9 * 3600e3 - n * 864e5);
+  return {
+    ymd: d.toISOString().slice(0, 10).replaceAll("-", ""),
+    label: `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일(${"일월화수목금토"[d.getUTCDay()]})`,
+  };
+}
+
+// 하루치 승하차 인원을 '호선 역' → 행으로 돌려줍니다. 아직 공개되지 않은 날이면 null
+async function fetchDaily({ ymd }) {
+  const res = await fetch(`http://openapi.seoul.go.kr:8088/sample/json/CardSubwayStatsNew/1/5/${ymd}/`, { signal: AbortSignal.timeout(10000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const d = await res.json();
+  if (d.CardSubwayStatsNew) return new Map(d.CardSubwayStatsNew.row.map((r) => [`${r.SBWY_ROUT_LN_NM} ${r.SBWY_STNS_NM}`, r]));
+  if (d.RESULT?.CODE === "INFO-200") return null; // 해당하는 데이터가 없습니다
+  throw new Error(d.RESULT?.MESSAGE ?? "알 수 없는 응답");
+}
+
+function makeDailyCard(st, row, prevRow) {
+  const card = htmlEl("div", { className: "card" });
+  const title = htmlEl("h3", { textContent: st.name }, card);
+  htmlEl("span", { textContent: st.line }, title);
+  const dl = htmlEl("dl", {}, card);
+  for (const s of st.series) {
+    const item = htmlEl("div", {}, dl);
+    const dt = htmlEl("dt", {}, item);
+    htmlEl("span", { className: "key swatch" }, dt).style.background = s.color;
+    dt.append(s.name);
+    const v = Number(row?.[s.daily] ?? NaN), prev = Number(prevRow?.[s.daily] ?? NaN);
+    htmlEl("dd", { className: "value", textContent: Number.isNaN(v) ? "값 없음" : num.format(v) + "명" }, item);
+    if (Number.isNaN(v - prev)) continue;
+    const pct = prev ? ` (${signedPct.format((v - prev) / prev)})` : "";
+    htmlEl("dd", { className: "delta", textContent: signed.format(v - prev) + pct }, item);
+  }
+  return card;
+}
+
+// 최근 하루 요약: 서울시 API는 사흘쯤 늦게 공개하므로, 어제부터 거슬러 올라가 값이 있는 첫 날을 씁니다
+async function initDaily(stations) {
+  const sub = document.getElementById("daily-sub");
+  try {
+    let n = 0, rows = null;
+    while (!rows && n < 10) rows = await fetchDaily(daysAgo(++n));
+    if (!rows) throw new Error("최근 10일 안에 공개된 데이터가 없습니다");
+    const day = daysAgo(n), prevDay = daysAgo(n + 1);
+    const prevRows = await fetchDaily(prevDay).catch(() => null); // 전날 값이 없으면 증감만 뺍니다
+
+    document.getElementById("daily-title").textContent = `${day.label} 하루 요약`;
+    sub.textContent = "서울시가 공개한 가장 최근 하루입니다. 오늘 값은 사흘쯤 뒤에 올라옵니다." +
+      (prevRows ? ` 증감은 전날인 ${prevDay.label}과 비교했습니다.` : "");
+    const box = document.getElementById("daily");
+    for (const st of stations) {
+      const key = `${st.line} ${st.name}`;
+      box.appendChild(makeDailyCard(st, rows.get(key), prevRows?.get(key)));
+    }
+  } catch (err) {
+    console.error(err);
+    sub.textContent = "최근 하루 인원을 불러오지 못했어요. 인터넷 연결을 확인해 주세요. 나머지 화면은 그대로 볼 수 있어요.";
+  }
+}
+
+const getJSON = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
+
+// 3D 장면은 따로 불러옵니다: Three.js(CDN)나 WebGL이 안 돼도 아래 2D 그래프는 그대로 보입니다
+async function init3D(stations, scale) {
+  const host = document.getElementById("scene");
+  try {
+    const [master, { createScene }] = await Promise.all([getJSON("data/stations.json"), import("./scene3d.js")]);
+    // 역 좌표는 「서울시 역사마스터 정보」에서, 호선 + 역 이름으로 맞춥니다
+    const coords = new Map(master.subwayStationMaster.row.map((r) => [`${r.ROUTE} ${r.BLDN_NM}`, { lat: Number(r.LAT), lon: Number(r.LOT) }]));
+    const placed = stations.flatMap((st) => {
+      const c = coords.get(`${st.line} ${st.name}`);
+      if (!c) console.warn(`좌표가 없어 3D 장면에서 뺍니다: ${st.line} ${st.name}`);
+      return c ? [{ ...st, ...c }] : [];
+    });
+    if (!placed.length) throw new Error("좌표가 있는 역이 없습니다");
+    setupTimeline(placed, createScene(host, placed, { scaleMax: scale.max, format: man }));
+  } catch (err) {
+    console.error(err);
+    host.removeAttribute("role");
+    htmlEl("p", {
+      className: "error",
+      textContent: "3D 장면을 띄우지 못했어요. 인터넷 연결(Three.js를 CDN에서 받아요)과 브라우저의 WebGL 지원을 확인해 주세요. 아래 그래프는 그대로 볼 수 있어요.",
+    }, host);
+  }
+}
+
+// 시간 슬라이더와 재생 버튼
+function setupTimeline(stations, scene) {
+  const host = document.getElementById("scene");
+  const slider = document.getElementById("hour");
+  const out = document.getElementById("hour-out");
+  const play = document.getElementById("play");
+  let timer = null;
+
+  function update(i) {
+    const label = `${hourLabel(HOURS[i])}대`;
+    slider.value = i;
+    slider.setAttribute("aria-valuetext", label);
+    out.textContent = label;
+    host.setAttribute("aria-label", `${label} 역별 승하차 3D 기둥. ` +
+      stations.map((st) => `${st.name} ` + st.series.map((s) => `${s.name} ${num.format(s.values[i])}명`).join("·")).join(", "));
+    scene.setHour(i);
+  }
+
+  function stop() {
+    clearInterval(timer);
+    timer = null;
+    play.textContent = "▶ 재생";
+    play.setAttribute("aria-label", "시간대 자동 재생");
+  }
+
+  slider.addEventListener("input", () => { stop(); update(Number(slider.value)); });
+  play.addEventListener("click", () => {
+    if (timer) return stop();
+    play.textContent = "❚❚ 멈춤";
+    play.setAttribute("aria-label", "시간대 자동 재생 멈춤");
+    timer = setInterval(() => update((Number(slider.value) + 1) % HOURS.length), 1000);
+  });
+
+  slider.disabled = play.disabled = false;
+  update(Number(slider.value));
+}
+
+function showLoadError(err) {
+  console.error(err);
+  htmlEl("p", {
+    className: "error",
+    textContent: "데이터를 불러오지 못했어요. 이 폴더에서 python -m http.server 8000 을 실행한 뒤 http://127.0.0.1:8000 으로 열어 주세요.",
+  }, document.getElementById("charts"));
+}
+
+getJSON("data/subway-hourly-202607.json").then(render, showLoadError);
+</script>
+</body>
+</html>

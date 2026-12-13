@@ -1,0 +1,12 @@
+# 인증키 (.env.example만 올립니다)
+.env
+.env.*
+!.env.example
+
+# 개인용 Claude Code 설정
+.claude/settings.local.json
+CLAUDE.local.md
+
+node_modules/
+.DS_Store
+Thumbs.db
