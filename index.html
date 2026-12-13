@@ -37,7 +37,7 @@
   .key.swatch { width: 10px; height: 10px; border-radius: 2px; }
 
   .stage { margin: 0; }
-  .scene { position: relative; height: 480px; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  .scene { position: relative; scroll-margin: 16px; height: 480px; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
   .scene canvas { display: block; }
   .scene .error { padding: 16px; }
   .scene:has(.error) { height: auto; }
@@ -45,6 +45,8 @@
   .scene-label { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000, 0 0 6px #000; }
   .scene-station { padding-top: 6px; font-size: 13px; color: var(--text-primary); }
   .scene-value { padding-bottom: 2px; font-weight: 600; }
+  .scene-station.selected { font-weight: 700; }
+  .scene-label.dim { opacity: 0.35; }
 
   .controls { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
   .controls input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: var(--text-secondary); }
@@ -56,7 +58,12 @@
   .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 16px; align-items: start; margin-top: 16px; }
   .card { position: relative; min-width: 0; margin: 0; padding: 16px 16px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .card.selectable { cursor: pointer; }
+  .card.selectable:hover { border-color: rgba(255, 255, 255, 0.2); }
+  .card.selected, .card.selected:hover { border-color: var(--text-primary); }
+  .card .hourly { cursor: auto; }
   .card h3 { margin: 0; font-size: 16px; }
+  .pick { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
   .card h3 span { margin-left: 6px; font-size: 13px; font-weight: normal; color: var(--text-secondary); }
   .view-toggle { font: inherit; font-size: 12px; color: var(--text-secondary); background: none; border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
   .view-toggle:hover { color: var(--text-primary); border-color: rgba(255, 255, 255, 0.2); }
@@ -104,7 +111,8 @@
 <body>
 <h1>서울 라이브 3D</h1>
 <p class="sub">2026년 7월 한 달 동안 1호선 다섯 역에서 시간대마다 타고 내린 사람 수(한 달 합계)를 실제 역 위치에 기둥으로 세웠습니다.<br>
-슬라이더로 시간대를 바꿔 보세요. 장면은 끌어서 돌리고, 휠로 당겨 볼 수 있습니다.</p>
+슬라이더로 시간대를 바꿔 보세요. 장면은 끌어서 돌리고, 한 번 누른 뒤에는 휠로 당겨 볼 수 있습니다.<br>
+아래 시간대별 그래프에서 역 카드를 누르면 그 역이 장면 가운데로 옵니다. 다시 누르면 전체로 돌아갑니다.</p>
 
 <ul class="legend" aria-label="범례">
   <li><span class="key swatch" style="background: var(--series-on)"></span>승차</li>
@@ -188,9 +196,12 @@ function findQuiet(series) {
 }
 
 function makeCard(st, scale) {
-  const card = htmlEl("figure", { className: "card" });
+  const card = htmlEl("figure", { className: "card selectable" });
   const head = htmlEl("div", { className: "card-head" }, card);
-  const title = htmlEl("h3", { textContent: st.name }, head);
+  const title = htmlEl("h3", {}, head);
+  const pick = htmlEl("button", { type: "button", className: "pick", textContent: st.name }, title);
+  pick.setAttribute("aria-label", `${st.name} 3D 장면 가운데로 보기`);
+  pick.setAttribute("aria-pressed", "false");
   htmlEl("span", { textContent: st.line }, title);
   const toggle = htmlEl("button", { type: "button", className: "view-toggle", textContent: "표로 보기" }, head);
   toggle.setAttribute("aria-label", `${st.name} 표로 보기`);
@@ -366,7 +377,8 @@ function render(d) {
   const scale = niceScale(Math.max(...stations.flatMap((st) => st.series.flatMap((s) => s.values))));
 
   const charts = document.getElementById("charts");
-  for (const st of stations) charts.appendChild(makeCard(st, scale));
+  const cards = stations.map((st) => charts.appendChild(makeCard(st, scale)));
+  const selection = setupSelection(stations, cards);
 
   const totals = document.getElementById("t");
   for (const st of stations) {
@@ -379,7 +391,58 @@ function render(d) {
   }
 
   initDaily(stations);
-  init3D(stations, scale);
+  init3D(stations, scale, selection);
+}
+
+// 카드를 눌렀을 때만 fn을 부릅니다. 글자를 복사하려고 끌거나 그래프 위를 끌어도 click이 생기므로 걸러 냅니다
+function onCardPress(card, fn) {
+  let down = null; // 마우스를 누른 자리 (손가락은 끌면 click이 생기지 않습니다)
+  card.addEventListener("pointerdown", (e) => { down = e.pointerType === "mouse" ? { x: e.clientX, y: e.clientY } : null; });
+  card.addEventListener("click", (e) => {
+    if (e.target.closest(".view-toggle, .hourly")) return;
+    // 키보드로 누른 click은 detail이 0이고 좌표가 없습니다
+    if (e.detail > 0 && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+    const text = getSelection();
+    if (!e.target.closest(".pick") && !text.isCollapsed && card.contains(text.anchorNode)) return;
+    fn();
+  });
+}
+
+// 주소 끝의 #역이름에 해당하는 역. 없는 역이거나 주소가 깨졌으면 null
+function stationFromHash(stations) {
+  try {
+    const name = decodeURIComponent(location.hash.slice(1));
+    return stations.find((st) => st.name === name) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// 역 선택: 고른 역은 주소 끝에 #역이름으로 남기고, 카드와 3D 장면에 함께 표시합니다
+function setupSelection(stations, cards) {
+  let selected = null;
+  let onChange = () => {}; // 3D 장면이 준비되면 connect()로 이어집니다
+
+  function apply(byCard = false) {
+    selected = stationFromHash(stations);
+    stations.forEach((st, i) => {
+      cards[i].classList.toggle("selected", st === selected);
+      cards[i].querySelector(".pick").setAttribute("aria-pressed", String(st === selected));
+    });
+    onChange(selected, byCard);
+  }
+
+  cards.forEach((card, i) => onCardPress(card, () => {
+    // 같은 역을 다시 누르면 선택을 풉니다. 뒤로 가기 기록이 쌓이지 않게 주소만 바꿔 둡니다
+    const url = new URL(location.href);
+    url.hash = stations[i] === selected ? "" : encodeURIComponent(stations[i].name);
+    history.replaceState(null, "", url);
+    apply(true);
+  }));
+  addEventListener("hashchange", () => apply());
+  apply();
+
+  return { connect(fn) { fn(selected, false); onChange = fn; } };
 }
 
 // n일 전 날짜를 한국 시각 기준으로 구합니다
@@ -447,7 +510,7 @@ async function initDaily(stations) {
 const getJSON = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
 
 // 3D 장면은 따로 불러옵니다: Three.js(CDN)나 WebGL이 안 돼도 아래 2D 그래프는 그대로 보입니다
-async function init3D(stations, scale) {
+async function init3D(stations, scale, selection) {
   const host = document.getElementById("scene");
   try {
     const [master, { createScene }] = await Promise.all([getJSON("data/stations.json"), import("./scene3d.js")]);
@@ -459,10 +522,21 @@ async function init3D(stations, scale) {
       return c ? [{ ...st, ...c }] : [];
     });
     if (!placed.length) throw new Error("좌표가 있는 역이 없습니다");
-    setupTimeline(placed, createScene(host, placed, { scaleMax: scale.max, format: man }));
+    const scene = createScene(host, placed, { scaleMax: scale.max, format: man });
+    setupTimeline(placed, scene);
+    selection.connect((st, byCard) => {
+      const k = placed.findIndex((p) => p.line === st?.line && p.name === st?.name);
+      scene.setStation(k);
+      // 카드는 장면보다 한참 아래에 있으므로, 장면이 가려져 있으면 보일 만큼만 올라갑니다
+      if (byCard && k >= 0) {
+        const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        host.scrollIntoView({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
+      }
+    });
   } catch (err) {
     console.error(err);
     host.removeAttribute("role");
+    host.replaceChildren(); // 캔버스가 남아 있으면 안내문과 함께 높이가 끝없이 늘어납니다
     htmlEl("p", {
       className: "error",
       textContent: "3D 장면을 띄우지 못했어요. 인터넷 연결(Three.js를 CDN에서 받아요)과 브라우저의 WebGL 지원을 확인해 주세요. 아래 그래프는 그대로 볼 수 있어요.",

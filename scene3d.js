@@ -23,7 +23,8 @@ function project(stations) {
  * stations: [{ line, lineColor, name, lat, lon, series: [{ name, color, values }] }] — 노선 순서대로
  * scaleMax: 가장 높은 기둥이 닿는 값 (2D 그래프와 같은 세로축 최댓값)
  * format: 기둥 위 숫자 표시 함수
- * 돌려주는 setHour(i)로 HOURS[i] 시간대의 높이로 바꿉니다.
+ * 돌려주는 setHour(i)로 HOURS[i] 시간대의 높이로 바꾸고,
+ * setStation(k)로 stations[k] 역을 화면 가운데로 옮겨 강조합니다 (-1이면 선택을 풀고 전체로 돌아갑니다).
  */
 export function createScene(container, stations, { scaleMax, format }) {
   const pos = project(stations);
@@ -56,15 +57,34 @@ export function createScene(container, stations, { scaleMax, format }) {
   const target = new THREE.Vector3(0, MAX_H * 0.3, 0);
   const fitFor = (aspect) => Math.min(2.2, Math.max(1, 1.9 / aspect));
   let fit = fitFor(container.clientWidth / container.clientHeight || 2);
-  camera.position.copy(target).add(new THREE.Vector3(0.35, 0.6, 0.95).normalize().multiplyScalar(span * 1.75 * fit));
+  const wholeDistance = () => span * 1.75 * fit; // 모든 역이 들어오는 거리
+  camera.position.copy(target).add(new THREE.Vector3(0.35, 0.6, 0.95).normalize().multiplyScalar(wholeDistance()));
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.copy(target);
   controls.enableDamping = true;
-  controls.maxPolarAngle = Math.PI / 2 - 0.08; // 땅 아래로는 못 내려가게
+  const MAX_POLAR = Math.PI / 2 - 0.08; // 땅 아래로는 못 내려가게
+  controls.maxPolarAngle = MAX_POLAR;
   controls.minDistance = span * 0.4;
   controls.maxDistance = span * 4;
   controls.update();
+
+  // 장면이 휠과 손가락 밀기를 모두 가로채면 페이지를 내릴 수 없습니다.
+  // 휠 확대는 장면을 한 번 누른 뒤에만(마우스가 나가면 다시 끔) 켜고, 세로로 미는 손가락은 페이지로 넘깁니다
+  controls.enableZoom = false;
+  renderer.domElement.style.touchAction = "pan-y";
+  renderer.domElement.addEventListener("pointerdown", (e) => {
+    controls.enableZoom = true;
+    // 손가락으로는 가로로만 돌립니다. 기울기를 묶지 않으면 페이지를 내리려고 밀 때마다 장면이 기웁니다
+    const touch = e.pointerType === "touch";
+    controls.minPolarAngle = touch ? controls.getPolarAngle() : 0;
+    controls.maxPolarAngle = touch ? controls.getPolarAngle() : MAX_POLAR;
+  });
+  renderer.domElement.addEventListener("pointerleave", () => { controls.enableZoom = false; });
+
+  // 시점이 옮겨 갈 자리 { at, whole }. 사용자가 장면을 직접 움직이면 멈추고 사용자에게 맡깁니다
+  let focus = null;
+  controls.addEventListener("start", () => { focus = null; });
 
   scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4150, 2.4));
   const sun = new THREE.DirectionalLight(0xffffff, 2.4);
@@ -105,27 +125,31 @@ export function createScene(container, stations, { scaleMax, format }) {
 
   // 역마다 받침, 이름표, 승차·하차 기둥
   const discGeo = new THREE.CylinderGeometry(W * 1.5, W * 1.5, 3, 48);
-  const discMat = new THREE.MeshStandardMaterial({ color: axis, roughness: 1 });
   const barGeo = new THREE.BoxGeometry(W, 1, W).translate(0, 0.5, 0); // 밑면이 땅에 붙게
   const bars = [];
+  const marks = []; // 역마다 강조할 때 바꿀 것들
   stations.forEach((st, k) => {
     const { x, z } = pos[k];
-    const disc = new THREE.Mesh(discGeo, discMat);
+    const disc = new THREE.Mesh(discGeo, new THREE.MeshStandardMaterial({ color: axis, roughness: 1 }));
     disc.position.set(x, 1.5, z);
     scene.add(disc);
-    addLabel("scene-station", st.name, [0.5, 0], x, 0, z + W * 1.6);
+    const nameLabel = addLabel("scene-station", st.name, [0.5, 0], x, 0, z + W * 1.6);
+    const mark = { disc, lineColor: cssColor(st.lineColor), nameLabel, bars: [] };
+    marks.push(mark);
 
     const n = st.series.length;
     st.series.forEach((s, j) => {
       const bx = x + (j - (n - 1) / 2) * W * 1.3; // 동서로 나란히
       const color = cssColor(s.color);
-      const mesh = new THREE.Mesh(barGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.55, emissive: color, emissiveIntensity: 0.12 }));
+      const mesh = new THREE.Mesh(barGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.55, emissive: color, emissiveIntensity: 0.12, transparent: true }));
       mesh.position.set(bx, 0, z);
       mesh.scale.y = MIN_H;
       scene.add(mesh);
       const label = addLabel("scene-value", "", [0.5, 1], bx, MIN_H, z);
       label.element.style.color = s.color;
-      bars.push({ mesh, label, order: j, values: s.values, h: MIN_H, target: MIN_H, station: new THREE.Vector3(x, 0, z), paired: n > 1 });
+      const bar = { mesh, label, order: j, values: s.values, h: MIN_H, target: MIN_H, station: new THREE.Vector3(x, 0, z), paired: n > 1 };
+      bars.push(bar);
+      mark.bars.push(bar);
     });
   });
 
@@ -161,12 +185,24 @@ export function createScene(container, stations, { scaleMax, format }) {
   resize();
 
   // 매 프레임 기둥 높이가 목표 높이를 부드럽게 따라갑니다
-  const onScreen = new THREE.Vector3(), stationOnScreen = new THREE.Vector3();
+  const onScreen = new THREE.Vector3(), stationOnScreen = new THREE.Vector3(), step = new THREE.Vector3(), away = new THREE.Vector3();
   let last = 0;
   renderer.setAnimationLoop((t) => {
     const dt = last ? Math.min((t - last) / 1000, 0.1) : 0;
     last = t;
     const k = reduceMotion.matches ? 1 : 1 - Math.exp(-dt * 8);
+    // 바라보는 곳과 카메라를 똑같이 옮겨, 보던 방향과 확대 정도는 그대로 둡니다. 전체 보기로 돌아갈 때만 거리도 처음으로 되돌립니다
+    if (focus) {
+      step.copy(focus.at).sub(controls.target);
+      away.copy(camera.position).sub(controls.target);
+      const distance = away.length();
+      const gap = focus.whole ? wholeDistance() - distance : 0;
+      const arrived = Math.max(step.length(), Math.abs(gap)) < span * 0.001;
+      const part = arrived ? 1 : k;
+      controls.target.addScaledVector(step, part);
+      camera.position.copy(controls.target).add(away.setLength(distance + gap * part));
+      if (arrived) focus = null;
+    }
     for (const b of bars) {
       b.h += (b.target - b.h) * k;
       b.mesh.scale.y = b.h;
@@ -190,6 +226,19 @@ export function createScene(container, stations, { scaleMax, format }) {
         b.target = Math.max(MIN_H, (v / scaleMax) * MAX_H);
         b.label.element.textContent = format(v);
       }
+    },
+    setStation(k) {
+      marks.forEach((m, i) => {
+        const selected = i === k, dim = k >= 0 && !selected;
+        m.disc.material.color.copy(selected ? m.lineColor : axis);
+        m.nameLabel.element.classList.toggle("selected", selected);
+        m.nameLabel.element.classList.toggle("dim", dim);
+        for (const b of m.bars) {
+          b.mesh.material.opacity = dim ? 0.25 : 1;
+          b.label.element.classList.toggle("dim", dim);
+        }
+      });
+      focus = k >= 0 ? { at: new THREE.Vector3(pos[k].x, target.y, pos[k].z), whole: false } : { at: target, whole: true };
     },
   };
 }
