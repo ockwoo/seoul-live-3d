@@ -11,6 +11,7 @@
 - 대답은 한국어로 합니다.
 - 노선색은 서울 지하철 공식색을 씁니다. 1호선은 `#0052A4`입니다(위키백과 기준이며, 서울교통공사 문서로는 확인하지 못했습니다). 호선을 추가할 때는 `index.html`의 `:root`에 `--line-N`을, `LINE_COLORS`에 호선 이름을 넣습니다.
 - 숫자는 천 단위마다 쉼표를 넣어 표시합니다(예: 187,960). `num.format()`을 씁니다. 3D 기둥, 그래프 세로축, 최고점처럼 좁은 자리에서만 예외로 `man()`의 "27.4만" 표기를 씁니다.
+- 선택한 역은 주소 끝에 `#역이름`으로 남깁니다(예: `#종각`).
 
 ## 명령어
 
@@ -35,11 +36,13 @@ python -m http.server 8000   # 실행 후 http://127.0.0.1:8000 열기
 2. `render()`가 2D SVG 카드(`makeCard`)와 합계 표를 그린 뒤 `initDaily()`와 `init3D()`를 부릅니다. 둘은 서로 기다리지 않고, 실패해도 나머지 화면에 영향을 주지 않습니다.
    - `initDaily()`는 서울시 API(`CardSubwayStatsNew`)를 브라우저에서 직접 불러, 값이 공개된 가장 최근 날의 하루 요약 카드를 그립니다.
 3. `init3D()`가 `data/stations.json`과 `scene3d.js`(동적 import)를 불러와 호선 + 역 이름으로 좌표를 맞춥니다(`SBWY_ROUT_LN_NM`+`STTN` ↔ `ROUTE`+`BLDN_NM`). 좌표가 없는 역은 콘솔 경고를 남기고 3D 장면에서 뺍니다.
-4. `setupTimeline()`이 슬라이더와 재생 버튼을 장면에 연결합니다. 이때 `createScene`이 돌려주는 유일한 메서드인 `setHour(i)`를 씁니다.
+4. `setupTimeline()`이 슬라이더와 재생 버튼을 장면의 `setHour(i)`에 연결합니다.
+5. `setupSelection()`이 역 선택을 맡습니다. 기준은 주소의 `#역이름`이고, 역 카드를 누르면 `history.replaceState`로 주소를 바꾼 뒤 카드에 표시합니다. 3D 장면은 늦게 준비되거나 실패할 수 있으므로 `init3D()`가 장면을 만든 뒤 `selection.connect()`로 이어 `setStation(k)`를 부릅니다.
 
 여러 파일에 걸쳐 지켜야 할 점:
 
 - **시간대 번호는 시각이 아닙니다.** `values[i]`, 슬라이더 값, `setHour(i)`의 번호는 모두 `HOURS` 배열의 위치입니다. `HOURS`는 운행일 순서(04시 → 다음 날 03시)라서 4번이 08시입니다.
+- **역 번호는 3D에 넘긴 배열의 위치입니다.** `setStation(k)`의 `k`는 좌표가 없는 역을 뺀 `placed`의 위치라서 `stations`의 위치와 다를 수 있습니다. `-1`이면 선택을 풀고 전체 보기로 돌아갑니다.
 - **3D는 없어도 되는 기능입니다.** Three.js 0.170.0을 import map으로 jsDelivr에서 받으므로, 오프라인이거나 WebGL이 없으면 실패할 수 있습니다. 2D 그래프와 표가 3D에 의존하지 않도록, `scene3d.js`는 `init3D()`의 try/catch 안에서만 동적으로 불러옵니다.
 - **세로축은 하나를 같이 씁니다.** `niceScale()`이 구한 최댓값 하나를 모든 2D 그래프와 3D 기둥 높이(`scaleMax`)에 씁니다.
 - **색은 CSS 변수로 관리합니다.** `:root`에 정의하고, `SERIES`는 `var(--series-on)` 같은 문자열을 넘기며, `scene3d.js`의 `cssColor()`가 이를 Three.js 색으로 바꿉니다.
