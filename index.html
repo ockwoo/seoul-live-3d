@@ -175,12 +175,16 @@ function niceScale(max) {
   return { step, max: Math.ceil(max / step) * step };
 }
 
-// 승차와 하차를 더한 인원이 가장 적은 시간대
+// 빠졌거나 숫자가 아닌 값은 실제 0명과 구별되도록 null로 둡니다 (그래프와 합계에서는 0으로 계산됩니다)
+const toCount = (v) => (v === null || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
+
+// 승차와 하차를 더한 인원이 가장 적은 시간대. 값이 하나라도 빠진 시간대는 건너뛰고, 남는 시간대가 없으면 null
 function findQuiet(series) {
   return HOURS
-    .map((h, i) => ({ h, total: series.reduce((sum, s) => sum + s.values[i], 0) }))
-    .filter(({ h }) => h >= QUIET_FROM && h <= QUIET_TO)
-    .reduce((a, b) => (b.total < a.total ? b : a));
+    .map((h, i) => ({ h, counts: series.map((s) => s.values[i]) }))
+    .filter(({ h, counts }) => h >= QUIET_FROM && h <= QUIET_TO && !counts.includes(null))
+    .map(({ h, counts }) => ({ h, total: counts.reduce((a, b) => a + b, 0) }))
+    .reduce((a, b) => (a && a.total <= b.total ? a : b), null);
 }
 
 function makeCard(st, scale) {
@@ -192,12 +196,15 @@ function makeCard(st, scale) {
   toggle.setAttribute("aria-label", `${st.name} 표로 보기`);
   toggle.setAttribute("aria-pressed", "false");
 
-  const peaks = st.series.map((s) => ({ s, i: s.values.indexOf(Math.max(...s.values)) }));
+  // 값이 모두 빠진 역은 indexOf가 -1이 되므로 첫 시간대로 둡니다
+  const peaks = st.series.map((s) => ({ s, i: Math.max(0, s.values.indexOf(Math.max(...s.values))) }));
 
   const quiet = findQuiet(st.series);
-  const quietLine = htmlEl("p", { className: "quiet", textContent: "가장 한가한 시간 " }, card);
-  htmlEl("strong", { textContent: `${hourLabel(quiet.h)}대` }, quietLine);
-  quietLine.append(` · 승하차 ${num.format(quiet.total)}명`);
+  if (quiet) {
+    const quietLine = htmlEl("p", { className: "quiet", textContent: "가장 한가한 시간 " }, card);
+    htmlEl("strong", { textContent: `${hourLabel(quiet.h)}대` }, quietLine);
+    quietLine.append(` · 승하차 ${num.format(quiet.total)}명`);
+  }
 
   const wrap = htmlEl("div", {}, card);
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -354,7 +361,7 @@ function render(d) {
     line: row.SBWY_ROUT_LN_NM,
     lineColor: LINE_COLORS[row.SBWY_ROUT_LN_NM] ?? "var(--axis)",
     name: row.STTN,
-    series: SERIES.map((s) => ({ ...s, values: HOURS.map((h) => Number(row[`HR_${h}_${s.field}_NOPE`]) || 0) })),
+    series: SERIES.map((s) => ({ ...s, values: HOURS.map((h) => toCount(row[`HR_${h}_${s.field}_NOPE`])) })),
   }));
   const scale = niceScale(Math.max(...stations.flatMap((st) => st.series.flatMap((s) => s.values))));
 
