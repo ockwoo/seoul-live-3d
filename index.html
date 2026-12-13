@@ -111,7 +111,7 @@
 <body>
 <h1>서울 라이브 3D</h1>
 <p class="sub">2026년 7월 한 달 동안 1호선 다섯 역에서 시간대마다 타고 내린 사람 수(한 달 합계)를 실제 역 위치에 기둥으로 세웠습니다.<br>
-슬라이더로 시간대를 바꿔 보세요. 장면은 끌어서 돌리고, 휠로 당겨 볼 수 있습니다.<br>
+슬라이더로 시간대를 바꿔 보세요. 장면은 끌어서 돌리고, 한 번 누른 뒤에는 휠로 당겨 볼 수 있습니다.<br>
 아래 시간대별 그래프에서 역 카드를 누르면 그 역이 장면 가운데로 옵니다. 다시 누르면 전체로 돌아갑니다.</p>
 
 <ul class="legend" aria-label="범례">
@@ -394,6 +394,20 @@ function render(d) {
   init3D(stations, scale, selection);
 }
 
+// 카드를 눌렀을 때만 fn을 부릅니다. 글자를 복사하려고 끌거나 그래프 위를 끌어도 click이 생기므로 걸러 냅니다
+function onCardPress(card, fn) {
+  let down = null; // 마우스를 누른 자리 (손가락은 끌면 click이 생기지 않습니다)
+  card.addEventListener("pointerdown", (e) => { down = e.pointerType === "mouse" ? { x: e.clientX, y: e.clientY } : null; });
+  card.addEventListener("click", (e) => {
+    if (e.target.closest(".view-toggle, .hourly")) return;
+    // 키보드로 누른 click은 detail이 0이고 좌표가 없습니다
+    if (e.detail > 0 && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+    const text = getSelection();
+    if (!e.target.closest(".pick") && !text.isCollapsed && card.contains(text.anchorNode)) return;
+    fn();
+  });
+}
+
 // 주소 끝의 #역이름에 해당하는 역. 없는 역이거나 주소가 깨졌으면 null
 function stationFromHash(stations) {
   try {
@@ -418,11 +432,11 @@ function setupSelection(stations, cards) {
     onChange(selected, byCard);
   }
 
-  cards.forEach((card, i) => card.addEventListener("click", (e) => {
-    if (e.target.closest(".view-toggle, .hourly")) return;
+  cards.forEach((card, i) => onCardPress(card, () => {
     // 같은 역을 다시 누르면 선택을 풉니다. 뒤로 가기 기록이 쌓이지 않게 주소만 바꿔 둡니다
-    const hash = stations[i] === selected ? "" : "#" + encodeURIComponent(stations[i].name);
-    history.replaceState(null, "", location.pathname + location.search + hash);
+    const url = new URL(location.href);
+    url.hash = stations[i] === selected ? "" : encodeURIComponent(stations[i].name);
+    history.replaceState(null, "", url);
     apply(true);
   }));
   addEventListener("hashchange", () => apply());

@@ -57,17 +57,32 @@ export function createScene(container, stations, { scaleMax, format }) {
   const target = new THREE.Vector3(0, MAX_H * 0.3, 0);
   const fitFor = (aspect) => Math.min(2.2, Math.max(1, 1.9 / aspect));
   let fit = fitFor(container.clientWidth / container.clientHeight || 2);
-  camera.position.copy(target).add(new THREE.Vector3(0.35, 0.6, 0.95).normalize().multiplyScalar(span * 1.75 * fit));
+  const wholeDistance = () => span * 1.75 * fit; // 모든 역이 들어오는 거리
+  camera.position.copy(target).add(new THREE.Vector3(0.35, 0.6, 0.95).normalize().multiplyScalar(wholeDistance()));
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.copy(target);
   controls.enableDamping = true;
-  controls.maxPolarAngle = Math.PI / 2 - 0.08; // 땅 아래로는 못 내려가게
+  const MAX_POLAR = Math.PI / 2 - 0.08; // 땅 아래로는 못 내려가게
+  controls.maxPolarAngle = MAX_POLAR;
   controls.minDistance = span * 0.4;
   controls.maxDistance = span * 4;
   controls.update();
 
-  // 시점이 옮겨 갈 자리. 사용자가 장면을 직접 움직이면 멈추고 사용자에게 맡깁니다
+  // 장면이 휠과 손가락 밀기를 모두 가로채면 페이지를 내릴 수 없습니다.
+  // 휠 확대는 장면을 한 번 누른 뒤에만(마우스가 나가면 다시 끔) 켜고, 세로로 미는 손가락은 페이지로 넘깁니다
+  controls.enableZoom = false;
+  renderer.domElement.style.touchAction = "pan-y";
+  renderer.domElement.addEventListener("pointerdown", (e) => {
+    controls.enableZoom = true;
+    // 손가락으로는 가로로만 돌립니다. 기울기를 묶지 않으면 페이지를 내리려고 밀 때마다 장면이 기웁니다
+    const touch = e.pointerType === "touch";
+    controls.minPolarAngle = touch ? controls.getPolarAngle() : 0;
+    controls.maxPolarAngle = touch ? controls.getPolarAngle() : MAX_POLAR;
+  });
+  renderer.domElement.addEventListener("pointerleave", () => { controls.enableZoom = false; });
+
+  // 시점이 옮겨 갈 자리 { at, whole }. 사용자가 장면을 직접 움직이면 멈추고 사용자에게 맡깁니다
   let focus = null;
   controls.addEventListener("start", () => { focus = null; });
 
@@ -170,19 +185,23 @@ export function createScene(container, stations, { scaleMax, format }) {
   resize();
 
   // 매 프레임 기둥 높이가 목표 높이를 부드럽게 따라갑니다
-  const onScreen = new THREE.Vector3(), stationOnScreen = new THREE.Vector3(), step = new THREE.Vector3();
+  const onScreen = new THREE.Vector3(), stationOnScreen = new THREE.Vector3(), step = new THREE.Vector3(), away = new THREE.Vector3();
   let last = 0;
   renderer.setAnimationLoop((t) => {
     const dt = last ? Math.min((t - last) / 1000, 0.1) : 0;
     last = t;
     const k = reduceMotion.matches ? 1 : 1 - Math.exp(-dt * 8);
-    // 바라보는 곳과 카메라를 똑같이 옮겨, 보던 방향과 확대 정도는 그대로 둡니다
+    // 바라보는 곳과 카메라를 똑같이 옮겨, 보던 방향과 확대 정도는 그대로 둡니다. 전체 보기로 돌아갈 때만 거리도 처음으로 되돌립니다
     if (focus) {
-      step.copy(focus).sub(controls.target);
-      if (step.length() < span * 0.001) focus = null;
-      else step.multiplyScalar(k);
-      controls.target.add(step);
-      camera.position.add(step);
+      step.copy(focus.at).sub(controls.target);
+      away.copy(camera.position).sub(controls.target);
+      const distance = away.length();
+      const gap = focus.whole ? wholeDistance() - distance : 0;
+      const arrived = Math.max(step.length(), Math.abs(gap)) < span * 0.001;
+      const part = arrived ? 1 : k;
+      controls.target.addScaledVector(step, part);
+      camera.position.copy(controls.target).add(away.setLength(distance + gap * part));
+      if (arrived) focus = null;
     }
     for (const b of bars) {
       b.h += (b.target - b.h) * k;
@@ -219,7 +238,7 @@ export function createScene(container, stations, { scaleMax, format }) {
           b.label.element.classList.toggle("dim", dim);
         }
       });
-      focus = k >= 0 ? new THREE.Vector3(pos[k].x, target.y, pos[k].z) : target.clone();
+      focus = k >= 0 ? { at: new THREE.Vector3(pos[k].x, target.y, pos[k].z), whole: false } : { at: target, whole: true };
     },
   };
 }
